@@ -37,7 +37,7 @@ export default {
 
 		if (url.pathname === '/extract') {
 			const target = url.searchParams.get('url');
-			if (!target) return json({ error: 'Missing ?url=' }, 400, env);
+			if (!target) return json({ error: 'Missing the ?url=' }, 400, env);
 
 			try {
 				const resp = await fetch(target, {
