@@ -73,10 +73,14 @@ export default {
 				const article = reader.parse();
 				if (!article) return json({ error: 'Unable to parse article' }, 422, env);
 
+				const baseUrl = resp.url; // já é a URL final
+				let content = article.content ?? '';
+				content = fixImages(content, baseUrl);
+
 				const data: ExtractResponse = {
 					url: resp.url,
 					title: article.title || new URL(resp.url).hostname,
-					content: article.content ?? '',
+					content,
 					excerpt: article.excerpt || undefined,
 					author: article.byline || undefined,
 					siteName: (document.querySelector('meta[property="og:site_name"]') as HTMLMetaElement | null)?.content ?? undefined,
@@ -107,4 +111,55 @@ function json(obj: any, status = 200, env: Env) {
 			...corsHeaders(env.ALLOWED_ORIGIN || '*'),
 		},
 	});
+}
+
+function fixImages(html: string, baseUrl: string) {
+	const { document } = parseHTML(`<div id="root">${html}</div>`) as unknown as { document: Document };
+	const root = document.getElementById('root')!;
+
+	// <noscript><img/></noscript> → img normal
+	root.querySelectorAll('noscript').forEach((ns) => {
+		const tmp = parseHTML(ns.textContent || '') as unknown as { document: Document };
+		const img = tmp.document.querySelector('img');
+		if (img) ns.replaceWith(img);
+	});
+
+	// data-src / data-srcset → src / srcset
+	root.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+		const dataSrc = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src');
+		const dataSrcSet = img.getAttribute('data-srcset');
+		if (dataSrc && !img.getAttribute('src')) img.setAttribute('src', dataSrc);
+		if (dataSrcSet && !img.getAttribute('srcset')) img.setAttribute('srcset', dataSrcSet);
+
+		// absolutiza src/srcset
+		const src = img.getAttribute('src');
+		if (src) img.setAttribute('src', new URL(src, baseUrl).toString());
+
+		const srcset = img.getAttribute('srcset');
+		if (srcset) {
+			const fixed = srcset
+				.split(',')
+				.map((part) => {
+					const [u, d] = part.trim().split(' ');
+					return `${new URL(u, baseUrl).toString()} ${d || ''}`.trim();
+				})
+				.join(', ');
+			img.setAttribute('srcset', fixed);
+		}
+	});
+
+	// <source> dentro de <picture>
+	root.querySelectorAll<HTMLSourceElement>('source[srcset]').forEach((source) => {
+		const srcset = source.getAttribute('srcset')!;
+		const fixed = srcset
+			.split(',')
+			.map((part) => {
+				const [u, d] = part.trim().split(' ');
+				return `${new URL(u, baseUrl).toString()} ${d || ''}`.trim();
+			})
+			.join(', ');
+		source.setAttribute('srcset', fixed);
+	});
+
+	return root.innerHTML;
 }
